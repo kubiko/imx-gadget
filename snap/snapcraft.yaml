@@ -311,6 +311,7 @@ parts:
     after:
       - arm-trusted-firmware
       - imx-firmware
+      - imx-firmware-ele
       - optee-os
       - u-boot
     plugin: nil
@@ -319,21 +320,20 @@ parts:
     source-tag: lf-6.18.37-2.1.0
     source-depth: 1
     override-build: |
-      platform="imx8mm"
-      soc_family="iMX8M"
+      platform="imx93"
+      soc_family="iMX93"
       # firmware files
-      for ddr_firmware in lpddr4_pmu_train_1d_imem.bin \
-                          lpddr4_pmu_train_1d_dmem.bin \
-                          lpddr4_pmu_train_2d_imem.bin \
-                          lpddr4_pmu_train_2d_dmem.bin
+      for ddr_firmware in lpddr4_imem_1d_v202201.bin \
+                          lpddr4_dmem_1d_v202201.bin \
+                          lpddr4_imem_2d_v202201.bin \
+                          lpddr4_dmem_2d_v202201.bin
       do
         cp -f "${CRAFT_STAGE}/firmware/ddr/synopsys/${ddr_firmware}" \
               "${CRAFT_PART_BUILD}/${soc_family}"
       done
 
-      cp -f "${CRAFT_STAGE}/firmware/hdmi/cadence/signed_dp_imx8m.bin" \
-            "${CRAFT_PART_BUILD}/${soc_family}"
-      cp -f "${CRAFT_STAGE}/firmware/hdmi/cadence/signed_hdmi_imx8m.bin" \
+      # ele firmware
+      cp -f "${CRAFT_STAGE}/mx93a1-ahab-container.img" \
             "${CRAFT_PART_BUILD}/${soc_family}"
 
       # atf
@@ -345,33 +345,37 @@ parts:
             "${CRAFT_PART_BUILD}/${soc_family}"
 
       # u-boot
-      for bin in u-boot.bin u-boot-spl.bin \
-                 imx-boot-tools/u-boot-nodtb.bin imx-boot-tools/${platform}-evk.dtb
+      for bin in u-boot.bin u-boot-spl.bin
       do
         cp -f "${CRAFT_STAGE}/${bin}" \
               "${CRAFT_PART_BUILD}/${soc_family}"
       done
 
-      # setup link to mkimage_uboot
-      ln -sf "${CRAFT_STAGE}/mkimage" "${soc_family}/mkimage_uboot"
-      make SOC=iMX8MM flash_evk 2>&1 | tee flash.log
-      make SOC=iMX8MM print_fit_hab 2>&1 | tee fit_hab.log
+      make SOC=iMX93 REV=A1 TEE=tee.bin dtbs=imx93-11x11-evk.dtb u-boot-atf-container.img 2>&1 | tee atf.log
+      make SOC=iMX93 REV=A1 TEE=tee.bin dtbs=imx93-11x11-evk.dtb flash_singleboot 2>&1 | tee flash.log
 
-      # imx-boot-sign signs flash.bin, tell it what to sign and where the CSFs
-      # go: the SPL is checked by the ROM, the FIT (SPL loader IVT, u-boot,
-      # dtb, bl31, tee) by the SPL
-      hab_value() {
-        sed -n -e "s/^ *${1}[[:space:]]*\(0x[0-9a-fA-F].*\)$/\1/p" flash.log
+      # imx-boot-sign signs flash.bin, tell it which containers to sign: the
+      # SPL one, checked by the ELE, and the u-boot/bl31/tee one, checked by
+      # the SPL. mkimage prints the container and signature block offsets of
+      # each, u-boot-atf-container.img goes into flash.bin at "append ... KB".
+      offsets() {
+        sed -n -e 's/^[[:space:]]*Offsets =[[:space:]]*\(0x[0-9a-fA-F]*\)[[:space:]]*\(0x[0-9a-fA-F]*\)[[:space:]]*$/\1 \2/p'
       }
-      fit_blocks="$(hab_value 'sld hab block:'
-                    grep -E '^0x[0-9a-fA-F]+ 0x[0-9a-fA-F]+ 0x[0-9a-fA-F]+$' fit_hab.log)"
+      atf_kb="$(sed -n -e 's/^append u-boot-atf-container.img at \([0-9]*\) KB.*/\1/p' flash.log)"
+      spl_containers="$(sed -n -e '/-out flash.bin/,$p' flash.log | offsets)"
+      atf_containers="$(offsets < atf.log | while read -r cntr_off sig_off; do
+                          printf '0x%x 0x%x\n' $((cntr_off + atf_kb * 1024)) $((sig_off + atf_kb * 1024))
+                        done)"
+      if [ -z "${atf_kb}" ] || [ -z "${spl_containers}" ] || [ -z "${atf_containers}" ]; then
+        echo "Cannot find the AHAB containers in the mkimage output"
+        exit 1
+      fi
       mkdir -p "${CRAFT_PART_INSTALL}/imx-boot"
       cat << EOF > "${CRAFT_PART_INSTALL}/imx-boot/sign.env"
-      sign_type="hab"
-      spl_block="$(hab_value 'spl hab block:')"
-      spl_csf_off="$(hab_value 'csf_off')"
-      fit_blocks="${fit_blocks}"
-      fit_csf_off="$(hab_value 'sld_csf_off')"
+      sign_type="ahab"
+      ahab_version="1.0"
+      ahab_containers="${spl_containers}
+      ${atf_containers}"
       EOF
       install -m 644 -D "${CRAFT_PART_BUILD}/${soc_family}/flash.bin" \
                         "${CRAFT_PART_INSTALL}/imx-boot/flash.bin"
