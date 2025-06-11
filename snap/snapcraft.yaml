@@ -359,7 +359,7 @@ parts:
     plugin: nil
     source: https://git.launchpad.net/~ondrak/+git/u-boot
     source-type: git
-    source-branch: lf_v2026.04
+    source-branch: lf_v2026.04-uc-mini
     source-depth: 1
     build-environment:
       - CC: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-gcc"
@@ -815,8 +815,19 @@ parts:
       FB: ucmd mmc dev \${emmc_dev}
 
       # Flashing partitions, use timeout 20s
+      # mini flashes its own images into the A/B slots instead of one image
+      # per partition, so the list is spelled out rather than generated
       FB: ucmd echo "If a partition to flash does not exist, powercycle the device and run uuu again"
-      $(printf '%s\n' "${flash_partitions[@]}")
+      FB: flash partner partner.img
+      FB: flash secure-storage secure-storage.img
+      FB: flash ubuntu-seed ubuntu-seed.img
+      FB[-t 20000]: flash ubuntu-system-a ubuntu-system.img
+      FB: erase ubuntu-system-b
+      # flash intentionally apps to slot "b", it gets encrypted and moved to slot "a" on the first boot
+      FB: erase ubuntu-apps-a
+      FB[-t 20000]: flash ubuntu-apps-b ubuntu-apps.img
+      FB: flash ubuntu-boot ubuntu-boot.img
+      FB: flash ubuntu-boot-state ubuntu-boot-state.img
       FB: done
       EOF
     organize:
@@ -850,7 +861,7 @@ parts:
       # sec_state: signature hint from 'imx-boot/signing', one of: '-nosign', '-test' or '-secure'
       # bsp_version: version of the upstream NXP BSP gadget is based on
       # version: main gadget version
-      gadget_flavour=""
+      gadget_flavour="-mini"
       sec_state=$(cat "${CRAFT_STAGE}/imx-boot/signing")
       . /etc/os-release
       bsp_version="6.18.37-2.1.0"
