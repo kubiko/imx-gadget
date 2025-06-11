@@ -24,16 +24,35 @@ volumes:
         role: system-seed
         filesystem: ext4
         type: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
-        size: 1300M
+        size: 40M
+      - name: ubuntu-system-a
+        role: system-slot-a
+        offset: 116391936 # 0x4700000 + ubuntu-seed(0x2800000) = 0x6F00000
+        type: 20117F86-E985-4357-B9EE-374BC1D8487D
+        size: 400M
+      - name: ubuntu-system-b
+        role: system-slot-b
+        offset: 535822336 # 0x6F00000 + ubuntu-system-a(0x19000000) = 0x1FF00000
+        type: 20117F86-E985-4357-B9EE-374BC1D8487D
+        size: 400M
+      - name: ubuntu-apps-a
+        role: apps-slot-a
+        offset: 955252736 # 0x1FF00000 + ubuntu-system-b(0x19000000) = 0x38F00000
+        type: 20117F86-E985-4357-B9EE-374BC1D8487D
+        size: 370M
+      - name: ubuntu-apps-b
+        role: apps-slot-b
+        offset: 1343225856 # 0x38F00000 + ubuntu-apps-a(0x17200000) = 0x50100000
+        type: 20117F86-E985-4357-B9EE-374BC1D8487D
+        size: 370M
       - name: ubuntu-boot
-        offset: 1437597696 # 0x4700000 + ubuntu-seed(0x51400000) = 0x55B00000
+        offset: 1731198976 # 0x50100000 + ubuntu-apps-b(0x17200000) = 0x67300000
         role: system-boot
         filesystem: ext4
         type: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
-        # type: C12A7328-F81F-11D2-BA4B-00A0C93EC93B
-        size: 290M
+        size: 10M
       - name: ubuntu-save
-        offset: 1741684736 # 0x55B00000 + ubuntu-boot(0x12200000) = 0x67D00000
+        offset: 1741684736 # 0x67300000 + ubuntu-boot(0xA00000) = 0x67D00000
         role: system-save
         filesystem: ext4
         type: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
@@ -51,6 +70,8 @@ volumes:
       - name: boot0
         content:
           - image: blobs/imx-boot.bin
+        update:
+          edition: 2
 
 volume-assignments:
   - name: emmc0
