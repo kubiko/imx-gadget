@@ -29,22 +29,41 @@ volumes:
         role: system-seed
         filesystem: ext4
         type: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
-        size: 1300M
+        size: 50M
+      - name: ubuntu-system-a
+        role: system-slot-a
+        offset: 126877696 # 0x4700000 + ubuntu-seed(0x3200000) = 0x7900000
+        type: 20117F86-E985-4357-B9EE-374BC1D8487D
+        size: 400M
+      - name: ubuntu-system-b
+        role: system-slot-b
+        offset: 546308096 # 0x7900000 + ubuntu-system-a(0x19000000) = 0x20900000
+        type: 20117F86-E985-4357-B9EE-374BC1D8487D
+        size: 400M
+      - name: ubuntu-apps-a
+        role: apps-slot-a
+        offset: 965738496 # 0x20900000 + ubuntu-system-b(0x19000000) = 0x39900000
+        type: 20117F86-E985-4357-B9EE-374BC1D8487D
+        size: 400M
+      - name: ubuntu-apps-b
+        role: apps-slot-b
+        offset: 1385168896 # 0x39900000 + ubuntu-apps-a(0x19000000) = 0x52900000
+        type: 20117F86-E985-4357-B9EE-374BC1D8487D
+        size: 400M
       - name: ubuntu-boot
-        offset: 1437597696 # 0x4700000 + ubuntu-seed(0x51400000) = 0x55B00000
+        offset: 1804599296 # 0x52900000 + ubuntu-apps-b(0x19000000) = 0x6B900000
         role: system-boot
         filesystem: ext4
         type: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
-        # type: C12A7328-F81F-11D2-BA4B-00A0C93EC93B
-        size: 290M
+        size: 10M
       - name: ubuntu-save
-        offset: 1741684736 # 0x55B00000 + ubuntu-boot(0x12200000) = 0x67D00000
+        offset: 1815085056 # 0x6B900000 + ubuntu-boot(0xA00000) = 0x6C300000
         role: system-save
         filesystem: ext4
         type: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
-        size: 16M
+        size: 50M
       - name: ubuntu-data
-        offset: 1758461952 # 0x67D00000 + ubuntu-save(0x1000000) = 0x68D00000
+        offset: 1867513856 # 0x6C300000 + ubuntu-save(0x3200000) = 0x6F500000
         role: system-data
         filesystem: ext4
         type: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
@@ -63,4 +82,4 @@ defaults:
       retain: 2
     watchdog:
       runtime-timeout: 60s
-      shutdown-timeout: 300s
+      shutdown-timeout: 120s
