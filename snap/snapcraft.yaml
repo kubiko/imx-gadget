@@ -484,8 +484,8 @@ parts:
               "${CRAFT_PART_BUILD}/${soc_family}"
       done
 
-      make SOC=iMX91 REV=A0 TEE=tee.bin dtbs=imx91-11x11-evk.dtb u-boot-atf-container.img 2>&1 | tee atf.log
-      make SOC=iMX91 REV=A0 TEE=tee.bin dtbs=imx91-11x11-evk.dtb flash_singleboot 2>&1 | tee flash.log
+      make SOC=iMX91 REV=A0 TEE=tee.bin dtbs=imx91-11x11-frdm.dtb u-boot-atf-container.img 2>&1 | tee atf.log
+      make SOC=iMX91 REV=A0 TEE=tee.bin dtbs=imx91-11x11-frdm.dtb flash_singleboot 2>&1 | tee flash.log
 
       # imx-boot-sign signs flash.bin, tell it which containers to sign: the
       # SPL one, checked by the ELE, and the u-boot/bl31/tee one, checked by
