@@ -428,8 +428,8 @@ parts:
     source-tag: lf-6.18.37-2.1.0
     source-depth: 1
     override-build: |
-      platform="imx93"
-      soc_family="iMX93"
+      platform="imx91"
+      soc_family="iMX91"
       # firmware files
       for ddr_firmware in lpddr4_imem_1d_v202201.bin \
                           lpddr4_dmem_1d_v202201.bin \
@@ -441,7 +441,7 @@ parts:
       done
 
       # ele firmware
-      cp -f "${CRAFT_STAGE}/mx93a1-ahab-container.img" \
+      cp -f "${CRAFT_STAGE}/mx91a0-ahab-container.img" \
             "${CRAFT_PART_BUILD}/${soc_family}"
 
       # atf
@@ -459,8 +459,8 @@ parts:
               "${CRAFT_PART_BUILD}/${soc_family}"
       done
 
-      make SOC=iMX93 REV=A1 TEE=tee.bin dtbs=imx93-11x11-evk.dtb u-boot-atf-container.img 2>&1 | tee atf.log
-      make SOC=iMX93 REV=A1 TEE=tee.bin dtbs=imx93-11x11-evk.dtb flash_singleboot 2>&1 | tee flash.log
+      make SOC=iMX91 REV=A0 TEE=tee.bin dtbs=imx91-11x11-evk.dtb u-boot-atf-container.img 2>&1 | tee atf.log
+      make SOC=iMX91 REV=A0 TEE=tee.bin dtbs=imx91-11x11-evk.dtb flash_singleboot 2>&1 | tee flash.log
 
       # imx-boot-sign signs flash.bin, tell it which containers to sign: the
       # SPL one, checked by the ELE, and the u-boot/bl31/tee one, checked by
