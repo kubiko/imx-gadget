@@ -688,6 +688,10 @@ parts:
       version="18"
       craftctl set version="${VERSION_ID%%.*}-${version}${gadget_flavour}-${bsp_version}-${sec_state}"
 
+  device-config:
+    plugin: dump
+    source: device-config
+
 build-snaps:
   - rustup
   - yq
