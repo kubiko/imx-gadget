@@ -1,0 +1,2 @@
+# Load btnxpuart only once moal wlan driver loads, they share same chip and moal has to go first
+ACTION=="add", SUBSYSTEM=="net", SUBSYSTEMS=="sdio", DRIVERS=="wlan_sdio", ATTRS{vendor}=="0x0471", ATTRS{device}=="0x0205", RUN+="/sbin/modprobe btnxpuart"
