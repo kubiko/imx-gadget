@@ -968,6 +968,10 @@ parts:
       version="19"
       craftctl set version="${VERSION_ID%%.*}${gadget_flavour}-${version}-${bsp_version}-${sec_state}"
 
+  device-config:
+    plugin: dump
+    source: device-config
+
 build-snaps:
   - rustup
   - yq
@@ -1027,14 +1031,6 @@ plugs:
         - ext4
       options:
         - rw
-  load-wifi-module:
-    interface: kernel-module-load
-    modules:
-      - name: moal
-        load: on-boot
-        options: mod_para=nxp/wifi_mod_para.conf
-      - name: btnxpuart
-        load: denied
   # the EdgeLock Enclave's HSM interface, of the gadget's own ele-hsm-device
   # slot: snap connect <gadget>:ele-hsm <gadget>:ele-hsm-device
   ele-hsm:
