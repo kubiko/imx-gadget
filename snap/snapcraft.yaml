@@ -749,6 +749,11 @@ parts:
       version="19"
       craftctl set version="${VERSION_ID%%.*}${gadget_flavour}-${version}-${bsp_version}-${sec_state}"
 
+  device-config:
+    plugin: nil
+    override-build: |
+      mkdir -p "${CRAFT_PART_INSTALL}/device-config"
+
 build-snaps:
   - rustup
   - yq
