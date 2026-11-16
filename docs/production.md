@@ -299,6 +299,12 @@ Change the following, in this order of importance.
      and a change to the part.
    - Of the four SRKs one signs; keep the others offline, so a leaked SRK can
      be revoked by fuse and signing moved to the next.
+   - The development and the production keys are two sets, and a device only
+     ever takes one of them once its SRK hash is fused. Nothing signed with the
+     production keys may be a development build: the measurements of TA v2 hold
+     what U-Boot boots, not U-Boot or OP-TEE, so a signed U-Boot with a prompt,
+     or a signed OP-TEE with the test key, opens the disk of every device of
+     that PKI.
    - With `CFG_REE_FS_TA=y`, anyone holding the TA signing key can load a TA,
      so consider `CFG_REE_FS_TA=n` if every TA needed is an early TA (the FDE
      TA and pkcs11 are). The sealed keys do not depend on the TA signing key,
@@ -312,15 +318,51 @@ Change the following, in this order of importance.
      the signature required. U-Boot measures what it boots into TA v2's register; an
      unsigned FIT on a closed board would let anyone boot their own kernel and
      initrd, which can then extend the register with whatever unseals.
-   - No interruptible prompt: `bootdelay=-2` or `CONFIG_AUTOBOOT_KEYED` in
-     `u-boot/ubuntu-core.config`, and no console on a closed board. At the
-     prompt anyone can change `bootargs`, or talk to the TA before Linux does.
+   - No prompt on a closed board, without a setting: U-Boot turns its console
+     off, input and output, when the fuses enforce secure boot
+     (`CONFIG_IMX_LOCK_CONSOLE`, on by default), by the same check that gives
+     the kernel `panic=-1` instead of `dangerous`. An open board keeps its
+     prompt. At one, anyone can change `bootargs`, or talk to the TA before
+     Linux does. A closed board says "Device is closed, console off" after its
+     version, then nothing until Linux does; the env ends a boot that fails with
+     a `reset`.
+   - U-Boot still waits `CONFIG_BOOTDELAY` seconds for a key it does not read:
+     `CONFIG_BOOTDELAY=-2` in `u-boot/ubuntu-core.config` saves them, and the
+     prompt of an open board with it.
+   - **No commands over USB either:** `uuu` runs any command of U-Boot over
+     fastboot (`UCmd`), on a closed board too. Whoever can set the boot switches
+     to USB and has a signed `imx-boot.bin`, which the gadget snap carries, has
+     a prompt that way. Add `# CONFIG_FASTBOOT_UUU_SUPPORT is not set` to the
+     build that ships, and flash in the factory with one that has it, before
+     the board is closed.
+   - On a closed board, hold a key down on the serial console through a boot,
+     and through one of a slot that does not start: neither may stop at
+     `=>`.
    - Nothing to do for the boot gate: `fixup_secure_linux()` appends `panic=-1`
      instead of `dangerous` once the board is closed, and the initrd then
      refuses unasserted essential snaps.
    - U-Boot's `snapd_cmdline` env callback checks the shape of the variables
      snapd writes, and `ucfde args` passes snapd's kernel arguments only with
      TA v2, which measures them (ADR-0059 of core-base).
+
+10. **Keep an older signed `imx-boot.bin` from booting.** Its signature stays
+    good for ever: a U-Boot or OP-TEE with a hole that an update closed can be
+    written back, and TA v2's counter, which only retires what the keys are
+    sealed to, does not see it. What the SoC offers:
+    - i.MX 8M: HABv4 compares no version. Only revoking the SRK that signed the
+      old images shuts them out, by fuse (`SRK_REVOKE`), for three of the four
+      SRKs, once a device runs an `imx-boot.bin` signed with the next one. Keep
+      it for a hole that is worth a key.
+    - i.MX 9: AHAB revokes SRKs as well. Its containers also carry a fuse
+      version, `FUSE_VERSION` in mkimage's configuration, which this gadget
+      leaves at 0. Ask NXP which fuses it is compared with, and who burns them,
+      before relying on it: nothing here has tried it.
+    - Burn either only once the new image has booted well: a device whose
+      fuses are ahead of its images does not boot.
+11. **An RTC without a battery: build its driver into the kernel.** As a module
+    it registers after the initrd moved the clock forward, and sets it back to
+    1970 while snapd checks the slot's assertions, which then do not verify. A
+    built in driver registers first.
 
 The register of TA v2 measures what U-Boot boots. It means something only
 with steps 1, 7 and 9: a U-Boot that is not verified can feed the TA the
