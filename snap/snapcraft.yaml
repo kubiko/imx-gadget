@@ -346,10 +346,118 @@ parts:
 
       # setup link to mkimage_uboot
       ln -sf "${CRAFT_STAGE}/mkimage" "${soc_family}/mkimage_uboot"
-      make SOC=iMX8MM flash_evk
+      make SOC=iMX8MM flash_evk 2>&1 | tee flash.log
+      make SOC=iMX8MM print_fit_hab 2>&1 | tee fit_hab.log
 
+      # imx-boot-sign signs flash.bin, tell it what to sign and where the CSFs
+      # go: the SPL is checked by the ROM, the FIT (SPL loader IVT, u-boot,
+      # dtb, bl31, tee) by the SPL
+      hab_value() {
+        sed -n -e "s/^ *${1}[[:space:]]*\(0x[0-9a-fA-F].*\)$/\1/p" flash.log
+      }
+      fit_blocks="$(hab_value 'sld hab block:'
+                    grep -E '^0x[0-9a-fA-F]+ 0x[0-9a-fA-F]+ 0x[0-9a-fA-F]+$' fit_hab.log)"
+      mkdir -p "${CRAFT_PART_INSTALL}/imx-boot"
+      cat << EOF > "${CRAFT_PART_INSTALL}/imx-boot/sign.env"
+      sign_type="hab"
+      spl_block="$(hab_value 'spl hab block:')"
+      spl_csf_off="$(hab_value 'csf_off')"
+      fit_blocks="${fit_blocks}"
+      fit_csf_off="$(hab_value 'sld_csf_off')"
+      EOF
       install -m 644 -D "${CRAFT_PART_BUILD}/${soc_family}/flash.bin" \
-                        "${CRAFT_PART_INSTALL}/blobs/imx-boot.bin"
+                        "${CRAFT_PART_INSTALL}/imx-boot/flash.bin"
+    prime:
+      - -imx-boot
+
+  imx-boot-sign:
+    after:
+      - dev-pub-keys
+      - imx-boot
+    plugin: nil
+    build-packages:
+      - imx-code-signing-tool
+    override-build: |
+      # Sign imx-boot.bin with the HAB (i.MX8M) or AHAB (i.MX9) keys from
+      # dev-keys, if there are any. imx-boot leaves the unsigned flash.bin and
+      # sign.env (what to sign and where) in imx-boot/. How it got signed goes
+      # into the snap version, see the version part:
+      #   secure  signed, the keys are not marked as test keys
+      #   test    signed with test keys, marked by TEST-KEY next to them
+      #   nosign  no keys, imx-boot.bin is the plain mkimage output
+      . "${CRAFT_STAGE}/imx-boot/sign.env"
+      keys="${CRAFT_STAGE}/keys/${sign_type}"
+      cp -f "${CRAFT_STAGE}/imx-boot/flash.bin" flash.bin
+
+      # cst finds the private key next to the certificate: crts -> keys,
+      # with the password in keys/key_pass.txt
+      crt() {
+        ls "${keys}/crts/"${1}_crt.pem 2> /dev/null | head -1
+      }
+
+      srk_table="${keys}/crts/SRK_1_2_3_4_table.bin"
+      # AHAB 2.0 (i.MX95 B0) takes an SRK table array
+      if [ "${ahab_version:-}" = "2.0" ]; then
+        srk_table="${keys}/crts/SRK_1_2_3_4_table_v2.bin"
+      fi
+
+      if [ ! -f "${srk_table}" ]; then
+        echo "No ${sign_type} keys in dev-keys, imx-boot.bin stays unsigned"
+        signing="nosign"
+      elif [ "${sign_type}" = "hab" ]; then
+        # one CSF for the SPL, checked by the ROM, one for the FIT, checked by
+        # the SPL; each goes to the CSF slot mkimage left in flash.bin
+        hab_sign() {
+          local name="${1}" blocks="${2}" csf_off="${3}" unlock="${4}"
+          {
+            printf '[Header]\n'
+            printf '  Version = 4.3\n  Hash Algorithm = sha256\n'
+            printf '  Engine = CAAM\n  Engine Configuration = 0\n'
+            printf '  Certificate Format = X509\n  Signature Format = CMS\n'
+            printf '[Install SRK]\n  File = "%s"\n  Source index = 0\n' "${srk_table}"
+            printf '[Install CSFK]\n  File = "%s"\n' "$(crt 'CSF1_1_*')"
+            printf '[Authenticate CSF]\n'
+            [ -z "${unlock}" ] || printf '[Unlock]\n  Engine = CAAM\n  Features = %s\n' "${unlock}"
+            printf '[Install Key]\n  Verification index = 0\n  Target index = 2\n'
+            printf '  File = "%s"\n' "$(crt 'IMG1_1_*')"
+            printf '[Authenticate Data]\n  Verification index = 2\n'
+            echo "${blocks}" | sed -e 's/$/ "flash.bin"/' -e '1s/^/  Blocks = /' \
+                                  -e '2,$s/^/           /' -e '$!s/$/, \\/'
+          } > "csf_${name}.txt"
+          cst -i "csf_${name}.txt" -o "csf_${name}.bin"
+          dd if="csf_${name}.bin" of=flash.bin bs=1 seek=$((csf_off)) conv=notrunc
+        }
+        # leave the CAAM job rings to OP-TEE and Linux
+        hab_sign spl "${spl_block}" "${spl_csf_off}" MID
+        hab_sign fit "${fit_blocks}" "${fit_csf_off}" ""
+        signing="secure"
+      else
+        # sign every OEM container in place, flash.bin keeps its layout
+        while read -r cntr_off sig_off; do
+          {
+            printf '[Header]\n  Target = AHAB\n  Version = %s\n' "${ahab_version}"
+            printf '[Install SRK]\n  File = "%s"\n' "${srk_table}"
+            printf '  Source = "%s"\n' "$(crt 'SRK1_*')"
+            printf '  Source index = 0\n  Source set = OEM\n  Revocations = 0x0\n'
+            printf '[Authenticate Data]\n  File = "flash.bin"\n'
+            printf '  Offsets = %s %s\n' "${cntr_off}" "${sig_off}"
+          } > csf.txt
+          cst -i csf.txt -o flash-signed.bin
+          mv -f flash-signed.bin flash.bin
+        done <<< "${ahab_containers}"
+        signing="secure"
+      fi
+
+      if [ "${signing}" = "secure" ] && [ -e "${keys}/TEST-KEY" ]; then
+        echo "imx-boot.bin is signed with test keys, see ${keys}/TEST-KEY"
+        signing="test"
+      fi
+
+      install -m 644 -D flash.bin "${CRAFT_PART_INSTALL}/blobs/imx-boot.bin"
+      mkdir -p "${CRAFT_PART_INSTALL}/imx-boot"
+      echo "${signing}" > "${CRAFT_PART_INSTALL}/imx-boot/signing"
+    prime:
+      - -imx-boot
 
   flash-script: # uuu flash script
     plugin: nil
@@ -496,12 +604,21 @@ parts:
       bin: usr/bin
 
   version:
+    after:
+      - imx-boot-sign
     plugin: nil
-    override-pull: |
-      # The series prefix comes from the build base, so 24/* and 26/* branches
-      # share this line and only differ in base: and the apt suites.
+    override-build: |
+      # The series prefix comes from the build base, e.g. 24, 26
+      # gadget_flavour: optional string
+      # sec_state: signature hint from 'imx-boot/signing', one of: '-nosign', '-test' or '-secure'
+      # bsp_version: version of the upstream NXP BSP gadget is based on
+      # version: main gadget version
+      gadget_flavour=""
+      sec_state=$(cat "${CRAFT_STAGE}/imx-boot/signing")
       . /etc/os-release
-      craftctl set version="${VERSION_ID%%.*}-16-6.18.37-2.1.0"
+      bsp_version="6.18.37-2.1.0"
+      version="17"
+      craftctl set version="${VERSION_ID%%.*}${gadget_flavour}-${version}-${bsp_version}-${sec_state}"
 
 build-snaps:
   - rustup
