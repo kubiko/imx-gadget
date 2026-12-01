@@ -22,10 +22,6 @@ website: https://github.com/kubiko/imx-gadget
 confinement: strict
 grade: stable
 
-# Min version to support ubootpart
-assumes:
-  - snapd2.76
-
 environment:
   LD_LIBRARY_PATH: ${SNAP}/usr/lib/${CRAFT_ARCH_TRIPLET_BUILD_FOR}
   PATH: ${SNAP}/bin:${PATH}
@@ -337,7 +333,8 @@ parts:
     plugin: nil
     source: https://git.launchpad.net/~ondrak/+git/u-boot
     source-type: git
-    source-branch: lf_v2026.04
+    # U-Boot keeping no env of its own: snapd's uboot adapter and boot.sel
+    source-branch: lf_v2026.04-old-env
     source-depth: 1
     build-environment:
       - CC: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-gcc"
@@ -377,13 +374,16 @@ parts:
       cp -f "${CRAFT_PART_BUILD}/tools/mkimage" \
             "${CRAFT_PART_INSTALL}"
       # Create files required for snapd to boot u-boot devices
-      touch "${CRAFT_PART_INSTALL}/ubootpart.conf"
+      # uboot.conf picks snapd's uboot adapter, which keeps its state in
+      # boot.sel files on ubuntu-seed and ubuntu-boot; U-Boot imports them,
+      # and the 4 KiB redundant format matches its CONFIG_ENV_SIZE
+      touch "${CRAFT_PART_INSTALL}/uboot.conf"
       "${CRAFT_PART_BUILD}/tools/mkenvimage" \
-          -r -s 8192 \
-          -o "${CRAFT_PART_INSTALL}/ubootpart.sel" - < /dev/null
+          -r -s 4096 \
+          -o "${CRAFT_PART_INSTALL}/boot.sel" - < /dev/null
     prime:
-      - ubootpart.sel
-      - ubootpart.conf
+      - boot.sel
+      - uboot.conf
 
   imx-firmware:
     plugin: nil
@@ -733,7 +733,7 @@ parts:
       # sec_state: signature hint from 'imx-boot/signing', one of: '-nosign', '-test' or '-secure'
       # bsp_version: version of the upstream NXP BSP gadget is based on
       # version: main gadget version
-      gadget_flavour=""
+      gadget_flavour="-uboot"
       sec_state=$(cat "${CRAFT_STAGE}/imx-boot/signing")
       . /etc/os-release
       bsp_version="6.18.37-2.1.0"
