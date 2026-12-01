@@ -4,34 +4,22 @@ volumes:
     schema: gpt
     bootloader: u-boot
     structure:
-      - name: ubuntu-boot-state
-        offset: 10485760 # 0xA00000 bytes (20480)
-        role: system-boot-state
-        type: 3DE21764-95BD-54BD-A5C3-4ABE786F38A8
-        size: 1M
-      - name: partner
-        offset: 11534336 # 0xA00000  + u-boot-env(0x100000) = 0xB00000
-        filesystem: ext4
-        type: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
-        size: 10M
-      - name: secure-storage
-        offset: 22020096 # 0xB00000 + partner(0xA00000) = 0x1500000
-        filesystem: ext4
-        type: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
-        size: 50M
       - name: ubuntu-seed
-        offset: 74448896 # 0x1500000 + secure-storage(0x3200000) = 0x4700000
+        offset: 10485760 # 0xA00000 bytes (20480)
         role: system-seed
         filesystem: ext4
         type: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
-        size: 1300M
+        size: 1361M
       - name: ubuntu-boot
-        offset: 1437597696 # 0x4700000 + ubuntu-seed(0x51400000) = 0x55B00000
+        offset: 1437597696 # 0xA00000 + ubuntu-seed(0x55100000) = 0x55B00000
         role: system-boot
-        filesystem: ext4
+        filesystem: vfat
         type: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
         # type: C12A7328-F81F-11D2-BA4B-00A0C93EC93B
         size: 290M
+        content:
+          - source: boot.sel
+            target: uboot/ubuntu/boot.sel
       - name: ubuntu-save
         offset: 1741684736 # 0x55B00000 + ubuntu-boot(0x12200000) = 0x67D00000
         role: system-save
