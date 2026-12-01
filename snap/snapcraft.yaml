@@ -176,6 +176,7 @@ parts:
       - CFG_LTO: "y"
       - CFG_TA_TEST: "n"
       - CFG_TA_BENCHMARK: "n"
+      - CFG_FDE_TA_V1_ONLY: 'y'
       - CROSS_COMPILE: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-"
       - CROSS_COMPILE_core: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-"
       - CROSS_COMPILE_ta_arm64: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-"
@@ -229,7 +230,7 @@ parts:
     plugin: dump
     source: https://github.com/kubiko/optee-uc-fde.git
     source-type: git
-    source-branch: add-rsa
+    source-branch: ta-v2
     organize:
       '*': optee-uc-fde/
     prime:
