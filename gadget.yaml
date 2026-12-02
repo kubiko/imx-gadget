@@ -63,4 +63,4 @@ defaults:
       retain: 2
     watchdog:
       runtime-timeout: 60s
-      shutdown-timeout: 300s
+      shutdown-timeout: 120s
