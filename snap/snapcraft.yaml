@@ -28,7 +28,7 @@ environment:
 
 apps:
   tee-supplicant:
-    command: usr/sbin/tee-supplicant --fs-parent-path $SNAP_COMMON/secure-storage/tee --ta-path $SNAP_COMMON/lib/optee_armtz --plugin-path $SNAP_COMMON/usr/lib/tee-supplicant/plugins
+    command: usr/sbin/tee-supplicant --fs-parent-path $SNAP_SAVE_DATA/tee --ta-path $SNAP_COMMON/lib/optee_armtz --plugin-path $SNAP_COMMON/usr/lib/tee-supplicant/plugins
     daemon: simple
     install-mode: disable
     plugs:
@@ -36,8 +36,7 @@ apps:
       - tee
 
   # One p11-kit server per OP-TEE pkcs11 slot, on the socket of its pkcs11
-  # slot. Disabled until the tee and secure-storage plugs are connected, see
-  # the connect hooks.
+  # slot. Disabled until the tee plugs are connected, see the connect hooks.
   p11-kit-server-0:
     command: usr/bin/p11-kit-server start --provider optee --slot 0
     stop-command: usr/bin/p11-kit-server stop --provider optee --slot 0
@@ -77,8 +76,7 @@ apps:
   # The EdgeLock Enclave keeps its key storage as blobs it hands to Linux:
   # the NVM manager stores and fetches them, as tee-supplicant does for
   # OP-TEE, and has to run before the SMW Library is loaded. Disabled
-  # until the ele-hsm and secure-storage plugs are connected, see the connect
-  # hooks.
+  # until the ele-hsm plug is connected, see the connect hook.
   ele-nvm-daemon:
     command: usr/bin/ele-nvm-daemon
     daemon: simple
@@ -782,24 +780,11 @@ package-repositories:
      url: http://ports.ubuntu.com/ubuntu-ports
 
 hooks:
-  install:
-    plugs:
-      - secure-storage
   prepare-device:
     plugs:
       - hardware-observe
 
 plugs:
-  secure-storage:
-    interface: mount-control
-    mount:
-    - what: /dev/disk/by-partlabel/secure-storage
-      where: $SNAP_COMMON/secure-storage
-      persistent: true
-      type:
-        - ext4
-      options:
-        - rw
   load-wifi-module:
     interface: kernel-module-load
     modules:
