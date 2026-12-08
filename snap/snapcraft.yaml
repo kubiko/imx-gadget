@@ -96,6 +96,7 @@ parts:
     build-environment:
       - PLAT: "imx8mm"
       - CROSS_COMPILE: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-"
+      - PATH: "/usr/lib/ccache:${PATH}"
     override-build: |
       make \
         PLAT=${PLAT} \
@@ -137,6 +138,7 @@ parts:
     source-tag: lf-6.18.37-2.1.0
     source-depth: 1
     build-environment:
+      - PATH: "/usr/lib/ccache:${PATH}"
       - ARCH: "arm"
       - CFG_ARM64_core: "y"
       - CFG_USER_TA_TARGETS: "ta_arm64"
@@ -235,6 +237,7 @@ parts:
     build-environment:
       - CC: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-gcc"
       - CROSS_COMPILE: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-"
+      - PATH: "/usr/lib/ccache:${PATH}"
     override-build: |
       # copy in place dtsi with pub part of kernel signing key
       cp -f "${CRAFT_STAGE}/keys/u-boot-fit-pubkey.dtsi" \
