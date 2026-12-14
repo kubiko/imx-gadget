@@ -49,7 +49,6 @@ volumes:
     schema: emmc
     structure:
       - name: boot0
-        offset: 33792 # 0x8400
         content:
           - image: blobs/imx-boot.bin
 
