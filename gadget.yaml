@@ -49,17 +49,16 @@ volumes:
     schema: emmc
     structure:
       - name: boot0
-        offset: 33792 # 0x8400
         content:
           - image: blobs/imx-boot.bin
 
 volume-assignments:
-  - name: emmc2
+  - name: emmc0
     assignment:
       emmc-uda:
-        device: /dev/disk/by-path/platform-30b60000.mmc
+        device: /dev/disk/by-path/platform-42850000.mmc
       emmc-boot:
-        device: /dev/disk/by-path/platform-30b60000.mmc
+        device: /dev/disk/by-path/platform-42850000.mmc
 
 defaults:
   # system retention settings
