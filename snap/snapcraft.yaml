@@ -94,10 +94,11 @@ parts:
     source-tag: lf-6.18.37-2.1.0
     source-depth: 1
     build-environment:
-      - PLAT: "imx8mm"
       - CROSS_COMPILE: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-"
       - PATH: "/usr/lib/ccache:${PATH}"
     override-build: |
+      . "${CRAFT_PROJECT_DIR}/board/board.conf"
+      PLAT="${IMX_PLATFORM}"
       make \
         PLAT=${PLAT} \
         BUILD_BASE="${CRAFT_PART_BUILD}/build" \
@@ -155,8 +156,6 @@ parts:
       - CROSS_COMPILE_core: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-"
       - CROSS_COMPILE_ta_arm64: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-"
       - DEBUG: "0"
-      - PLATFORM: "imx"
-      - PLATFORM_FLAVOR: "mx8mmevk"
       - PYTHON: "/usr/bin/python3"
       - PYTHONHOME: "/usr"
       - PYTHON_VERSION: $(python3 -c 'import sysconfig; print(sysconfig.get_python_version())')
@@ -164,17 +163,21 @@ parts:
       - PYTHONIOENCODING: utf-8
       - TA_PUBLIC_KEY: "${CRAFT_STAGE}/keys/ta_public.pem"
     override-build: |
+      . "${CRAFT_PROJECT_DIR}/board/board.conf"
+      export PLATFORM="${OPTEE_PLATFORM}" PLATFORM_FLAVOR="${OPTEE_PLATFORM_FLAVOR}"
       # add optee-uc-fde TA
       cp -r "${CRAFT_STAGE}/optee-uc-fde/ta/fde_key_handler" "${CRAFT_PART_BUILD}/ta"
       export OPTEE_VERSION=$(head -1 CHANGELOG.md  | sed 's/# OP-TEE - version \(.*\) (.*/\1/g')-imx
       make O="${CRAFT_PART_BUILD}/out" -j$(nproc)
       # build again with early TAs
+      early_tas=""
+      for ta in ${OPTEE_EARLY_TAS}; do
+        early_tas="${early_tas:+${early_tas} }out/ta/${ta}.stripped.elf"
+      done
       make O="${CRAFT_PART_BUILD}/out" \
            -j$(nproc) \
            CFG_EARLY_TA=y \
-           EARLY_TA_PATHS="out/ta/pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee.stripped.elf \
-                  out/ta/trusted_keys/f04a0fe7-1f5d-4b9b-abf7-619b85b4ce8c.stripped.elf \
-                  out/ta/fde_key_handler/fd1b2a86-3668-11eb-adc1-0242ac120002.stripped.elf"
+           EARLY_TA_PATHS="${early_tas}"
 
       install -m 644 "${CRAFT_PART_BUILD}/out/core/tee-raw.bin" "${CRAFT_PART_INSTALL}/tee.bin"
     prime:
@@ -239,6 +242,7 @@ parts:
       - CROSS_COMPILE: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-"
       - PATH: "/usr/lib/ccache:${PATH}"
     override-build: |
+      . "${CRAFT_PROJECT_DIR}/board/board.conf"
       # copy in place dtsi with pub part of kernel signing key
       cp -f "${CRAFT_STAGE}/keys/u-boot-fit-pubkey.dtsi" \
             "${CRAFT_PART_BUILD}/arch/arm/dts/u-boot-fit-pubkey.dtsi"
@@ -261,7 +265,7 @@ parts:
       imx_version=$(git describe --tags | cut -c 4- || true)
       printf "%s%s%s" "-${imx_version}" "+g" "${head}" > .scmversion
 
-      make imx8mm_evk_config
+      make "${UBOOT_DEFCONFIG}"
       make -j${CRAFT_PARALLEL_BUILD_COUNT}
 
       cp -f "${CRAFT_PART_BUILD}/u-boot.bin" \
@@ -273,7 +277,7 @@ parts:
       cp -f "${CRAFT_PART_BUILD}/u-boot-nodtb.bin" \
             "${CRAFT_PART_INSTALL}/imx-boot-tools"
       cp -f "${CRAFT_PART_BUILD}/u-boot.dtb" \
-            "${CRAFT_PART_INSTALL}/imx-boot-tools/imx8mm-evk.dtb"
+            "${CRAFT_PART_INSTALL}/imx-boot-tools/${IMX_MKIMAGE_DTB}"
 
       # copy tools/mkimage tool for imx-boot stage
       cp -f "${CRAFT_PART_BUILD}/tools/mkimage" \
@@ -314,13 +318,11 @@ parts:
     source-tag: lf-6.18.37-2.1.0
     source-depth: 1
     override-build: |
-      platform="imx8mm"
-      soc_family="iMX8M"
+      . "${CRAFT_PROJECT_DIR}/board/board.conf"
+      platform="${IMX_PLATFORM}"
+      soc_family="${IMX_MKIMAGE_SOC_DIR}"
       # firmware files
-      for ddr_firmware in lpddr4_pmu_train_1d_imem.bin \
-                          lpddr4_pmu_train_1d_dmem.bin \
-                          lpddr4_pmu_train_2d_imem.bin \
-                          lpddr4_pmu_train_2d_dmem.bin
+      for ddr_firmware in ${IMX_DDR_FIRMWARE}
       do
         cp -f "${CRAFT_STAGE}/firmware/ddr/synopsys/${ddr_firmware}" \
               "${CRAFT_PART_BUILD}/${soc_family}"
@@ -341,7 +343,7 @@ parts:
 
       # u-boot
       for bin in u-boot.bin u-boot-spl.bin \
-                 imx-boot-tools/u-boot-nodtb.bin imx-boot-tools/${platform}-evk.dtb
+                 imx-boot-tools/u-boot-nodtb.bin "imx-boot-tools/${IMX_MKIMAGE_DTB}"
       do
         cp -f "${CRAFT_STAGE}/${bin}" \
               "${CRAFT_PART_BUILD}/${soc_family}"
@@ -349,8 +351,8 @@ parts:
 
       # setup link to mkimage_uboot
       ln -sf "${CRAFT_STAGE}/mkimage" "${soc_family}/mkimage_uboot"
-      make SOC=iMX8MM flash_evk 2>&1 | tee flash.log
-      make SOC=iMX8MM print_fit_hab 2>&1 | tee fit_hab.log
+      make SOC="${IMX_MKIMAGE_SOC}" "${IMX_MKIMAGE_TARGET}" 2>&1 | tee flash.log
+      make SOC="${IMX_MKIMAGE_SOC}" print_fit_hab 2>&1 | tee fit_hab.log
 
       # imx-boot-sign signs flash.bin, tell it what to sign and where the CSFs
       # go: the SPL is checked by the ROM, the FIT (SPL loader IVT, u-boot,
