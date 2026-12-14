@@ -307,13 +307,14 @@ Change the following, in this order of importance.
    and `CFG_TEE_CORE_DEBUG=n`.
 
 9. **U-Boot verifies the FIT, and cannot be interrupted.**
-   - The FIT signing key is a production key in U-Boot's device tree, with the
-     signature required. U-Boot measures what it boots into TA v2's register; an
+   - The FIT signing key is a production key in U-Boot's device tree
+     (`u-boot/ubuntu-core.dtsi`, the key from the `dev-pub-keys` part), with
+     the signature required. U-Boot measures what it boots into TA v2's register; an
      unsigned FIT on a closed board would let anyone boot their own kernel and
      initrd, which can then extend the register with whatever unseals.
-   - No interruptible prompt: `bootdelay=-2` or `CONFIG_AUTOBOOT_KEYED`, and no
-     console on a closed board, as the `qcm-uc-mini` U-Boot does. At the prompt
-     anyone can change `bootargs`, or talk to the TA before Linux does.
+   - No interruptible prompt: `bootdelay=-2` or `CONFIG_AUTOBOOT_KEYED` in
+     `u-boot/ubuntu-core.config`, and no console on a closed board. At the
+     prompt anyone can change `bootargs`, or talk to the TA before Linux does.
    - Nothing to do for the boot gate: `fixup_secure_linux()` appends `panic=-1`
      instead of `dangerous` once the board is closed, and the initrd then
      refuses unasserted essential snaps.

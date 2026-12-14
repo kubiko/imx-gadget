@@ -231,11 +231,10 @@ parts:
   u-boot:
     after:
       - dev-pub-keys
-      - flash-script
     plugin: nil
     source: https://git.launchpad.net/~ondrak/+git/u-boot
     source-type: git
-    source-branch: lf_v2026.04
+    source-branch: lf_v2026.04-uc
     source-depth: 1
     build-environment:
       - CC: "${CRAFT_ARCH_TRIPLET_BUILD_FOR}-gcc"
@@ -243,49 +242,127 @@ parts:
       - PATH: "/usr/lib/ccache:${PATH}"
     override-build: |
       . "${CRAFT_PROJECT_DIR}/board/board.conf"
-      # copy in place dtsi with pub part of kernel signing key
-      cp -f "${CRAFT_STAGE}/keys/u-boot-fit-pubkey.dtsi" \
-            "${CRAFT_PART_BUILD}/arch/arm/dts/u-boot-fit-pubkey.dtsi"
+
+      # avoid confinement for yq as we might run as root
+      yq="/snap/yq/current/bin/yq"
+      gadget="${CRAFT_PROJECT_DIR}/gadget.yaml"
+      # The number of the partition of a name in the emmc-uda volume of
+      # gadget.yaml, the partition table the flash script writes
+      part() {
+        ${yq} eval '[.volumes["emmc-uda"].structure[] | select(.name != null) | .name] | to_entries[] | select(.value == "'"${1}"'") | .key + 1' "${gadget}"
+      }
+
+      # public part of the kernel signing key, for the FIT signature check
+      cp -f "${CRAFT_STAGE}/keys/u-boot-fit-pubkey.dtsi" arch/arm/dts/u-boot-fit-pubkey.dtsi
+      # what Ubuntu Core adds to U-Boot's device tree (CONFIG_DEVICE_TREE_INCLUDES)
+      cp -f "${CRAFT_PROJECT_DIR}/u-boot/ubuntu-core.dtsi" arch/arm/dts/ubuntu-core.dtsi
 
       # preseed EFI keys
-      python3 "${CRAFT_PART_BUILD}/tools/efivar.py" set -i ubootefi.var -n pk  -d "${CRAFT_STAGE}/keys/PK.esl"  -t file
-      python3 "${CRAFT_PART_BUILD}/tools/efivar.py" set -i ubootefi.var -n kek -d "${CRAFT_STAGE}/keys/KEK.esl" -t file
-      python3 "${CRAFT_PART_BUILD}/tools/efivar.py" set -i ubootefi.var -n db  -d "${CRAFT_STAGE}/keys/db.esl"  -t file
+      python3 tools/efivar.py set -i ubootefi.var -n pk  -d "${CRAFT_STAGE}/keys/PK.esl"  -t file
+      python3 tools/efivar.py set -i ubootefi.var -n kek -d "${CRAFT_STAGE}/keys/KEK.esl" -t file
+      python3 tools/efivar.py set -i ubootefi.var -n db  -d "${CRAFT_STAGE}/keys/db.esl"  -t file
 
-      # update mmc_seed_part and mmc_boot_part from uc.lst
-      mmc_seed_part="$(grep mmc_seed_part "${CRAFT_STAGE}/blobs/uc.lst" | sed -e 's/^# //')"
-      mmc_boot_part="$(grep mmc_boot_part "${CRAFT_STAGE}/blobs/uc.lst" | sed -e 's/^# //')"
-      sed -i \
-          -e 's/mmc_seed_part=\(.*\)/'"${mmc_seed_part}"'/g' \
-          -e 's/mmc_boot_part=\(.*\)/'"${mmc_boot_part}"'/g' \
-          "${CRAFT_PART_BUILD}/board/nxp/imx8mm_evk/imx8mm_evk.env"
+      # The stored env is snapd's ubootpart: two copies of the size snapd
+      # writes (DefaultRedundantEnvSize), at the start of the boot state
+      # partition of gadget.yaml
+      env_size=8192
+      env_offset=$(${yq} eval '.volumes["emmc-uda"].structure[] | select(.role == "system-boot-state") | .offset' "${gadget}")
+      case "${env_offset}" in
+        ""|null|*[!0-9]*) echo "gadget.yaml has no offset in bytes of the system-boot-state partition"; exit 1 ;;
+      esac
+      fragments="ubuntu-core.config board.config"
+      for fragment in ${fragments}; do
+        case "${fragment}" in
+          ubuntu-core.config) src="${CRAFT_PROJECT_DIR}/u-boot/ubuntu-core.config" ;;
+          board.config) src="${CRAFT_PROJECT_DIR}/board/u-boot.config" ;;
+        esac
+        sed -e "s|@ENV_SIZE@|$(printf '0x%x' "${env_size}")|" \
+            -e "s|@ENV_OFFSET@|$(printf '0x%x' "${env_offset}")|" \
+            -e "s|@ENV_OFFSET_REDUND@|$(printf '0x%x' $((env_offset + env_size)))|" \
+            "${src}" > "${fragment}"
+        # the preprocessor reads it: a comment starting with a directive's
+        # name would be one
+        if grep -nE '^#[[:space:]]*(if|ifdef|ifndef|elif|else|endif|define|undef|include|error|warning|line|pragma|ident)([^[:alnum:]_]|$)' "${fragment}"; then
+          echo "U-Boot config: a comment of ${src} reads as a preprocessor directive"
+          exit 1
+        fi
+      done
+
+      # NXP's defconfig of the board, Ubuntu Core's config and the board's are
+      # one defconfig, which Kconfig evaluates at once, as any defconfig of the
+      # tree: merged into a .config, the defaults the board's defconfig wrote
+      # would stay, and what the policy turns off would come back
+      {
+        echo "#include \"${UBOOT_DEFCONFIG}\""
+        for fragment in ${fragments}; do
+          echo "#include \"../${fragment}\""
+        done
+      } > configs/snap_defconfig
+      make snap_defconfig
+      # Kconfig drops a fragment line it cannot apply (an unmet dependency, a
+      # renamed option) without an error: every line has to be in the final config
+      for fragment in ${fragments}; do
+        while read -r line; do
+          case "${line}" in
+            CONFIG_*) grep -qxF "${line}" .config ;;
+            "# CONFIG_"*" is not set") opt="${line#\# }"; ! grep -q "^${opt%% *}=" .config ;;
+            *) true ;;
+          esac || { echo "U-Boot config lost \"${line}\" of ${fragment}"; exit 1; }
+        done < "${fragment}"
+      done
+
+      # The boot env is the gadget's, board/u-boot.env, in the board directory
+      # of U-Boot, which builds it into its default env
+      # (CONFIG_ENV_SOURCE_FILE); it includes how Ubuntu Core boots,
+      # u-boot/ubuntu-core.env, from U-Boot's include/env/. The partitions it
+      # boots from are those of gadget.yaml, and the FIT configuration is the
+      # board's.
+      vendor=$(sed -n 's/^CONFIG_SYS_VENDOR="\(.*\)"$/\1/p' .config)
+      board=$(sed -n 's/^CONFIG_SYS_BOARD="\(.*\)"$/\1/p' .config)
+      env_source=$(sed -n 's/^CONFIG_ENV_SOURCE_FILE="\(.*\)"$/\1/p' .config)
+      [ -n "${board}" ] && [ -n "${env_source}" ] || {
+        echo "U-Boot has no board directory or env source file for the boot env"; exit 1
+      }
+      board_env="board/${vendor:+${vendor}/}${board}/${env_source}.env"
+      cp -f "${CRAFT_PROJECT_DIR}/board/u-boot.env" "${board_env}"
+      cp -f "${CRAFT_PROJECT_DIR}/u-boot/ubuntu-core.env" include/env/ubuntu-core.env
+      [ -n "${UBOOT_FIT_CONFIG}" ] || { echo "board/board.conf sets no UBOOT_FIT_CONFIG"; exit 1; }
+      for env in "${board_env}" include/env/ubuntu-core.env; do
+        for name in $(grep -o '@PART:[a-z0-9-]*@' "${env}" | sort -u | sed 's/^@PART:\(.*\)@$/\1/'); do
+          number=$(part "${name}")
+          [ -n "${number}" ] || { echo "gadget.yaml has no partition ${name}, which the boot env boots from"; exit 1; }
+          sed -i "s|@PART:${name}@|${number}|g" "${env}"
+        done
+        sed -i -e "s|@FIT_CONFIG@|${UBOOT_FIT_CONFIG}|g" "${env}"
+        if grep -v '^\s*/\?\*' "${env}" | grep -E '@(PART:[^@]*|FIT_CONFIG)@'; then
+          echo "${env} has placeholders the gadget does not fill in"; exit 1
+        fi
+      done
 
       # Add GIT revision to the local version
       head=$(git rev-parse --verify --short HEAD 2> /dev/null)
       imx_version=$(git describe --tags | cut -c 4- || true)
       printf "%s%s%s" "-${imx_version}" "+g" "${head}" > .scmversion
 
-      make "${UBOOT_DEFCONFIG}"
       make -j${CRAFT_PARALLEL_BUILD_COUNT}
 
-      cp -f "${CRAFT_PART_BUILD}/u-boot.bin" \
-            "${CRAFT_PART_INSTALL}/u-boot.bin"
-      cp -f "${CRAFT_PART_BUILD}/spl/u-boot-spl.bin" \
-            "${CRAFT_PART_INSTALL}/u-boot-spl.bin"
+      cp -f u-boot.bin "${CRAFT_PART_INSTALL}/u-boot.bin"
+      cp -f spl/u-boot-spl.bin "${CRAFT_PART_INSTALL}/u-boot-spl.bin"
 
-      mkdir -p "${CRAFT_PART_INSTALL}/imx-boot-tools"
-      cp -f "${CRAFT_PART_BUILD}/u-boot-nodtb.bin" \
-            "${CRAFT_PART_INSTALL}/imx-boot-tools"
-      cp -f "${CRAFT_PART_BUILD}/u-boot.dtb" \
-            "${CRAFT_PART_INSTALL}/imx-boot-tools/${IMX_MKIMAGE_DTB}"
+      # imx-mkimage of an i.MX 8M packs U-Boot without its device tree and
+      # the device tree under the name board/board.conf gives it
+      if [ -n "${IMX_MKIMAGE_DTB:-}" ]; then
+        mkdir -p "${CRAFT_PART_INSTALL}/imx-boot-tools"
+        cp -f u-boot-nodtb.bin "${CRAFT_PART_INSTALL}/imx-boot-tools"
+        cp -f u-boot.dtb "${CRAFT_PART_INSTALL}/imx-boot-tools/${IMX_MKIMAGE_DTB}"
+      fi
 
       # copy tools/mkimage tool for imx-boot stage
-      cp -f "${CRAFT_PART_BUILD}/tools/mkimage" \
-            "${CRAFT_PART_INSTALL}"
-      # Create files required for snapd to boot u-boot devices
+      cp -f tools/mkimage "${CRAFT_PART_INSTALL}"
+      # Create files required for snapd to boot u-boot devices (ubootpart).
+      # The size of one copy is env_size, CONFIG_ENV_SIZE.
       touch "${CRAFT_PART_INSTALL}/ubootpart.conf"
-      "${CRAFT_PART_BUILD}/tools/mkenvimage" \
-          -r -s 8192 \
+      ./tools/mkenvimage -r -s "${env_size}" \
           -o "${CRAFT_PART_INSTALL}/ubootpart.sel" - < /dev/null
     prime:
       - ubootpart.sel
@@ -467,8 +544,8 @@ parts:
   flash-script: # uuu flash script
     plugin: nil
     override-build: |
-      # The uuu flash script is generated from gadget.yaml: partition table,
-      # partitions to flash and the partition numbers u-boot is built with.
+      # The uuu flash script is generated from gadget.yaml: partition table
+      # and partitions to flash.
       to_bytes() {
         case "${1}" in
           *[Gg]) echo $(( ${1%?} * 1024 * 1024 * 1024 )) ;;
@@ -483,15 +560,12 @@ parts:
       gadget="${CRAFT_PROJECT_DIR}/gadget.yaml"
 
       gpt_partitions="uuid_disk=\${uuid_gpt_disk}"
-      part_numbers=()
       flash_partitions=()
       boot_state=""
-      part_number=0
       next_offset=""
       # one line per partition: name offset size type role; bare structures
       # have no name and are not part of the partition table
       while read -r p_name p_offset p_size p_type p_role; do
-        part_number=$((part_number+1))
         p_size=$(to_bytes "${p_size}")
         # validate offsets, it saves us from failed boot; an offset may be left
         # out, the first partition then starts at 1MB, the others follow on
@@ -507,15 +581,6 @@ parts:
         echo "Validated offset for partition ${p_name}, offset: ${p_offset}"
         gpt_partitions="${gpt_partitions};name=${p_name},size=${p_size},start=${p_offset},type=${p_type}"
         next_offset=$((p_offset+p_size))
-
-        # partition number variables for the u-boot env, e.g.
-        # ubuntu-seed: mmc_seed_part, ubuntu-system-a: mmc_system_part_a
-        p_var="${p_name#ubuntu-}"
-        case "${p_var}" in
-          *-a|*-b) p_var="mmc_${p_var%-?}_part_${p_var##*-}" ;;
-          *)       p_var="mmc_${p_var}_part" ;;
-        esac
-        part_numbers+=("# ${p_var//-/_}=${part_number}")
 
         # ubuntu-image provides an image for every partition, except those
         # snapd creates at install; the boot state goes last, so the device
@@ -572,8 +637,6 @@ parts:
       FB: flash bootloader  imx-boot.bin${boot_partconf}
 
       # create new partition table
-      # partition numbers (boot critical ones are used for u-boot build config)
-      $(printf '%s\n' "${part_numbers[@]}")
       FB: ucmd setenv partitions '${gpt_partitions}'
       FB: ucmd gpt write mmc \${emmc_dev} \${partitions}
 
@@ -622,7 +685,7 @@ parts:
       sec_state=$(cat "${CRAFT_STAGE}/imx-boot/signing")
       . /etc/os-release
       bsp_version="6.18.37-2.1.0"
-      version="17"
+      version="18"
       craftctl set version="${VERSION_ID%%.*}${gadget_flavour}-${version}-${bsp_version}-${sec_state}"
 
 build-snaps:

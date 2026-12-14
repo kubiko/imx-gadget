@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * What Ubuntu Core adds to U-Boot's device tree of the board, which the u-boot
+ * part puts with U-Boot's device trees (CONFIG_DEVICE_TREE_INCLUDES of
+ * u-boot/ubuntu-core.config).
+ */
+
+/ {
+	/* the key FIT signatures of the kernel snap are checked with */
+	signature {
+		required-mode = "any";
+		fit-key {
+			required = "conf";
+			algo = "sha256,rsa2048";
+			key-name-hint = "dev-fit-key";
+#include "u-boot-fit-pubkey.dtsi"
+		};
+	};
+};
